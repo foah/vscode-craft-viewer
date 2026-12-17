@@ -5,11 +5,10 @@ import { existsSync } from 'fs';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import type { CliManager } from './cli';
+import { CONFIG, type CliManager } from './cli';
 import { parseWarnings, readArtboards } from './document';
 import { appFileName } from './platform';
-
-export const VIEW_TYPE = 'vectorcraftViewer.preview';
+import { artboardViews, figViews, parseFigInfo, renderArgs, type Format, type View } from './render';
 
 export class PreviewProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(
@@ -29,7 +28,8 @@ export class PreviewProvider implements vscode.CustomReadonlyEditorProvider {
 
 class PreviewSession {
   private readonly disposables: vscode.Disposable[] = [];
-  private artboard = 0;
+  /** Index in the view picker. */
+  private view = 0;
   private seq = 0;
   private child: ChildProcess | undefined;
   private timer: NodeJS.Timeout | undefined;
@@ -50,7 +50,7 @@ class PreviewSession {
       panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg)),
       cli.onDidChange(() => this.schedule(0)),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('vectorcraftViewer.format') || e.affectsConfiguration('vectorcraftViewer.scale')) {
+        if (e.affectsConfiguration(`${CONFIG}.format`) || e.affectsConfiguration(`${CONFIG}.scale`)) {
           this.schedule(0);
         }
       }),
@@ -68,6 +68,10 @@ class PreviewSession {
     panel.onDidDispose(() => this.dispose());
   }
 
+  private get app() {
+    return this.cli.app;
+  }
+
   private dispose(): void {
     this.disposed = true;
     clearTimeout(this.timer);
@@ -81,8 +85,8 @@ class PreviewSession {
       case 'refresh':
         this.schedule(0);
         break;
-      case 'artboard':
-        this.artboard = Number(msg.index) || 0;
+      case 'view':
+        this.view = Number(msg.index) || 0;
         this.schedule(0);
         break;
       case 'download':
@@ -95,7 +99,9 @@ class PreviewSession {
         void this.openInApp();
         break;
       case 'openSource':
-        void vscode.commands.executeCommand('vscode.openWith', this.uri, 'default');
+        if (this.app.textSource) {
+          void vscode.commands.executeCommand('vscode.openWith', this.uri, 'default');
+        }
         break;
     }
   }
@@ -121,33 +127,43 @@ class PreviewSession {
       return;
     }
 
-    const config = vscode.workspace.getConfiguration('vectorcraftViewer');
-    const format = config.get<string>('format') === 'svg' ? 'svg' : 'png';
+    const config = vscode.workspace.getConfiguration(CONFIG);
+    const format: Format = config.get<string>('format') === 'svg' ? 'svg' : 'png';
     const scale = format === 'png' ? Math.min(8, Math.max(0.25, config.get<number>('scale') ?? 2)) : 1;
 
     const tag = `${process.pid}-${randomBytes(6).toString('hex')}`;
-    const output = path.join(os.tmpdir(), `vectorcraft-viewer-${tag}.${format}`);
+    const output = path.join(os.tmpdir(), `craft-viewer-${tag}.${format}`);
     let tempInput: string | undefined;
 
     this.post({ type: 'loading' });
     const started = Date.now();
     try {
       const bytes = await vscode.workspace.fs.readFile(this.uri);
-      const artboards = readArtboards(bytes);
-      this.artboard = Math.min(Math.max(0, this.artboard), Math.max(0, artboards.length - 1));
 
       // The CLI needs a real path: git: and other virtual documents go through a temp copy.
       let input = this.uri.fsPath;
       if (this.uri.scheme !== 'file') {
-        tempInput = path.join(os.tmpdir(), `vectorcraft-viewer-${tag}.vectorcraft`);
+        tempInput = path.join(os.tmpdir(), `craft-viewer-${tag}${this.app.extensions[0]}`);
         await fs.writeFile(tempInput, bytes);
         input = tempInput;
       }
 
-      const args = ['convert', input, output, '--artboard', String(this.artboard)];
-      if (format === 'png') {
-        args.push('--scale', String(scale));
+      let views: View[];
+      let warnings: string[] = [];
+      if (this.app.id === 'figcraft') {
+        // .figcraft is a zip archive: its pages and frames come from the CLI.
+        const info = parseFigInfo(await this.run(cli.path, ['info', '--json', input]));
+        if (seq !== this.seq) {
+          return;
+        }
+        views = figViews(info);
+        warnings = info.warnings;
+      } else {
+        views = artboardViews(readArtboards(bytes));
       }
+      this.view = Math.min(Math.max(0, this.view), Math.max(0, views.length - 1));
+
+      const args = renderArgs(views[this.view], input, output, format, scale);
       this.log.debug(`${cli.path} ${args.join(' ')}`);
       const stdout = await this.run(cli.path, args);
       if (seq !== this.seq) {
@@ -161,10 +177,11 @@ class PreviewSession {
         src: `data:${mime};base64,${data.toString('base64')}`,
         scale,
         format,
-        artboards: artboards.map((a) => `${a.name} (${Math.round(a.width)}×${Math.round(a.height)} pt)`),
-        index: this.artboard,
+        unit: this.app.unit,
+        views: views.map((v) => v.label),
+        index: this.view,
         ms: Date.now() - started,
-        warnings: parseWarnings(stdout),
+        warnings: [...warnings, ...parseWarnings(stdout)],
       });
     } catch (err: any) {
       if (seq === this.seq) {
@@ -196,10 +213,11 @@ class PreviewSession {
     });
   }
 
-  /** Opens the file in the VectorCraft app beside the CLI, else with the system's default app. */
+  /** Opens the file in the app beside the CLI, else with the system's default app. */
   private async openInApp(): Promise<void> {
+    const name = this.app.name;
     if (this.uri.scheme !== 'file') {
-      void vscode.window.showWarningMessage(vscode.l10n.t('Only a file on disk can be opened in VectorCraft.'));
+      void vscode.window.showWarningMessage(vscode.l10n.t('Only a file on disk can be opened in {0}.', name));
       return;
     }
     let cliPath: string | undefined;
@@ -208,7 +226,7 @@ class PreviewSession {
     } catch {
       // fall back to the system association
     }
-    const app = cliPath ? path.join(path.dirname(cliPath), appFileName()) : undefined;
+    const app = cliPath ? path.join(path.dirname(cliPath), appFileName(this.app)) : undefined;
     if (app && existsSync(app)) {
       this.log.info(`Opening ${this.uri.fsPath} with ${app}`);
       spawn(app, [this.uri.fsPath], { detached: true, stdio: 'ignore' }).unref();
@@ -216,7 +234,7 @@ class PreviewSession {
     }
     if (!(await vscode.env.openExternal(this.uri))) {
       void vscode.window.showErrorMessage(
-        vscode.l10n.t('No VectorCraft app was found to open this file. Install VectorCraft from getartcraft.com.'),
+        vscode.l10n.t('No {0} app was found to open this file. Install {0} from getartcraft.com.', name),
       );
     }
   }
@@ -229,6 +247,8 @@ class PreviewSession {
 
   private html(media: vscode.Uri): string {
     const t = vscode.l10n.t;
+    const app = this.app;
+    const cliName = this.cli.name;
     const webview = this.panel.webview;
     const nonce = randomBytes(16).toString('base64');
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'preview.css'));
@@ -238,8 +258,9 @@ class PreviewSession {
       error: t('Error'),
       imageFailed: t("The rendered image couldn't be displayed."),
       warnings: t('{0} warning(s)'),
-      downloading: t('Downloading vectorcraft-cli… Progress is shown in the notification.'),
+      downloading: t('Downloading {0}… Progress is shown in the notification.', cliName),
     };
+    const viewTitle = app.id === 'figcraft' ? t('Page or frame') : t('Artboard');
     const lang = vscode.env.language.split('-')[0];
     return `<!DOCTYPE html>
 <html lang="${esc(lang)}">
@@ -251,7 +272,7 @@ class PreviewSession {
 </head>
 <body data-strings="${esc(JSON.stringify(strings))}">
 <div class="toolbar">
-  <select id="artboard" title="${esc(t('Artboard'))}" hidden></select>
+  <select id="view" title="${esc(viewTitle)}" hidden></select>
   <span class="group">
     <button id="zoomOut" title="${esc(t('Zoom out'))}">−</button>
     <span id="zoomLabel">100%</span>
@@ -263,20 +284,20 @@ class PreviewSession {
   <span class="spacer"></span>
   <span id="status"></span>
   <button id="refresh" title="${esc(t('Render again'))}">↻</button>
-  <button id="openSource" title="${esc(t('View the JSON source'))}">JSON</button>
-  <button id="openInApp" class="primary">${esc(t('Open in VectorCraft'))}</button>
+  <button id="openSource" title="${esc(t('View the JSON source'))}"${app.textSource ? '' : ' hidden'}>JSON</button>
+  <button id="openInApp" class="primary">${esc(t('Open in {0}', app.name))}</button>
 </div>
 <div id="stage" class="bg-checker">
   <img id="image" alt="" draggable="false">
   <div id="message"></div>
   <div id="setup" hidden>
-    <h2>${esc(t('vectorcraft-cli is needed'))}</h2>
-    <p>${esc(t('VectorCraft Viewer renders files with vectorcraft-cli, the command-line tool of VectorCraft. None was found on this computer.'))}</p>
+    <h2>${esc(t('{0} is needed', cliName))}</h2>
+    <p>${esc(t('This preview is rendered by {0}, the command-line tool of {1}. None was found on this computer.', cliName, app.name))}</p>
     <div class="actions">
-      <button id="download" class="primary">${esc(t('Download vectorcraft-cli (about 150 MB)'))}</button>
-      <button id="selectCli">${esc(t('Use an existing vectorcraft-cli…'))}</button>
+      <button id="download" class="primary">${esc(t('Download {0} (about {1} MB)', cliName, String(app.downloadMb)))}</button>
+      <button id="selectCli">${esc(t('Use an existing {0}…', cliName))}</button>
     </div>
-    <p class="note">${esc(t('The download comes from the official VectorCraft releases on GitHub (github.com/storytold/vectorcraft), its SHA-256 checksum is verified, and it is kept in the extension storage of VS Code.'))}</p>
+    <p class="note">${esc(t('The download comes from the official {0} releases on GitHub (github.com/{1}), its SHA-256 checksum is verified, and it is kept in the extension storage of VS Code.', app.name, app.repo))}</p>
     <p class="note" id="setupStatus"></p>
   </div>
 </div>

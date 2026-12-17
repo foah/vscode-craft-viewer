@@ -18,6 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        app: [vectorcraft, figcraft]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -27,11 +28,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: End-to-end (download vectorcraft-cli and render a sample)
+      - name: End-to-end (download ${{ matrix.app }}-cli and render a sample)
         env:
           # Lifts the GitHub API rate limit that made scheduled runs fail with HTTP 403.
           GITHUB_TOKEN: ${{ github.token }}
-        run: npm run test:e2e
+        run: npm run test:e2e -- ${{ matrix.app }}
 
   package:
     needs: test
@@ -43,8 +44,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vsce package --no-dependencies -o vectorcraft-viewer.vsix
+      - run: npx vsce package --no-dependencies -o craft-viewer.vsix
       - uses: actions/upload-artifact@v4
         with:
-          name: vectorcraft-viewer-vsix
-          path: vectorcraft-viewer.vsix
+          name: craft-viewer-vsix
+          path: craft-viewer.vsix

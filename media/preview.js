@@ -8,7 +8,7 @@
   const message = $('message');
   const status = $('status');
   const zoomLabel = $('zoomLabel');
-  const artboardSelect = /** @type {HTMLSelectElement} */ ($('artboard'));
+  const viewSelect = /** @type {HTMLSelectElement} */ ($('view'));
   const setup = $('setup');
   const setupStatus = $('setupStatus');
   const downloadButton = /** @type {HTMLButtonElement} */ ($('download'));
@@ -24,7 +24,7 @@
   let zoom = 1;
   let x = 0;
   let y = 0;
-  /** Size of the artwork in points (CSS px at 100 %). */
+  /** Size of the artwork in document units (CSS px at 100 %). */
   let baseWidth = 0;
   let baseHeight = 0;
   let imageKey = '';
@@ -105,9 +105,9 @@
   $('openInApp').addEventListener('click', () => vscode.postMessage({ type: 'openInApp' }));
   downloadButton.addEventListener('click', () => vscode.postMessage({ type: 'download' }));
   $('selectCli').addEventListener('click', () => vscode.postMessage({ type: 'selectCli' }));
-  artboardSelect.addEventListener('change', () => {
+  viewSelect.addEventListener('change', () => {
     pendingFit = true;
-    vscode.postMessage({ type: 'artboard', index: Number(artboardSelect.value) });
+    vscode.postMessage({ type: 'view', index: Number(viewSelect.value) });
   });
 
   // --- mouse ---------------------------------------------------------------
@@ -187,17 +187,17 @@
         break;
 
       case 'image': {
-        const boards = /** @type {string[]} */ (msg.artboards || []);
-        artboardSelect.hidden = boards.length < 2;
-        artboardSelect.replaceChildren(
-          ...boards.map((label, i) => {
+        const views = /** @type {string[]} */ (msg.views || []);
+        viewSelect.hidden = views.length < 2;
+        viewSelect.replaceChildren(
+          ...views.map((label, i) => {
             const option = document.createElement('option');
             option.value = String(i);
             option.textContent = `${i + 1}. ${label}`;
             return option;
           }),
         );
-        artboardSelect.value = String(msg.index);
+        viewSelect.value = String(msg.index);
 
         const key = `${msg.index}|${msg.format}`;
         const loaded = new Image();
@@ -221,7 +221,7 @@
           const warn = msg.warnings && msg.warnings.length
             ? ` · ⚠ ${S.warnings.replace('{0}', String(msg.warnings.length))}`
             : '';
-          lastInfo = `${Math.round(w)}×${Math.round(h)} pt · ${msg.format.toUpperCase()} · ${msg.ms} ms${warn}`;
+          lastInfo = `${Math.round(w)}×${Math.round(h)} ${msg.unit || 'pt'} · ${msg.format.toUpperCase()} · ${msg.ms} ms${warn}`;
           status.textContent = lastInfo;
           status.title = (msg.warnings || []).join('\n');
         };

@@ -7,6 +7,10 @@ on:
 
 permissions:
   contents: write
+  # Marketplace Trusted Publishing: vsce trades the GitHub OIDC token for a short-lived
+  # Marketplace credential. Needs the policy for this repository and release.yml on the
+  # publisher page (marketplace.visualstudio.com/manage › foah › Trusted Publishing).
+  id-token: write
 
 jobs:
   publish:
@@ -31,21 +35,19 @@ jobs:
           fi
 
       - run: npm test
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- vectorcraft && npm run test:e2e -- figcraft
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - run: npx vsce package --no-dependencies -o vectorcraft-viewer.vsix
+      - run: npx vsce package --no-dependencies -o craft-viewer.vsix
 
-      - name: Publish to the Visual Studio Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx vsce publish --no-dependencies --packagePath vectorcraft-viewer.vsix
+      - name: Publish to the Visual Studio Marketplace (Trusted Publishing, no token stored)
+        run: npx vsce publish --oidc --no-dependencies --packagePath craft-viewer.vsix
 
       - name: Publish to Open VSX
         if: ${{ env.OVSX_PAT != '' }}
-        run: npx ovsx publish vectorcraft-viewer.vsix
+        run: npx ovsx publish craft-viewer.vsix
 
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" vectorcraft-viewer.vsix --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        run: gh release create "$GITHUB_REF_NAME" craft-viewer.vsix --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md

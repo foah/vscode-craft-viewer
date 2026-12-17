@@ -1,10 +1,6 @@
 // Pure helpers (no `vscode` import) so they can be unit-tested with node:test.
 
-export interface Artboard {
-  name: string;
-  width: number;
-  height: number;
-}
+import type { Artboard } from './render';
 
 /** Reads the artboard list from a .vectorcraft file (documented JSON format). */
 export function readArtboards(bytes: Uint8Array): Artboard[] {

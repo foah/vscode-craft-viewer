@@ -1,4 +1,4 @@
-// Downloads vectorcraft-cli from VectorCraft's GitHub releases.
+// Downloads an app's command-line tool (vectorcraft-cli, figcraft-cli…) from its GitHub releases.
 // No `vscode` import: also used by the end-to-end test that runs in CI on every OS.
 
 import { execFile } from 'child_process';
@@ -10,9 +10,10 @@ import * as https from 'https';
 import * as path from 'path';
 import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
-import { archiveName, cliFileName, parseChecksums, REPO } from './platform';
+import type { CraftApp } from './apps';
+import { archiveName, cliFileName, parseChecksums } from './platform';
 
-const USER_AGENT = 'vectorcraft-viewer (VS Code extension)';
+const USER_AGENT = 'craft-viewer (VS Code extension)';
 
 export interface Release {
   tag: string;
@@ -35,25 +36,30 @@ export type ProgressFn = (event: ProgressEvent) => void;
 export class DownloadError extends Error {}
 
 /** Finds the latest release and the archive + checksum for this platform. */
-export async function findLatestRelease(platform: string, arch: string, signal?: AbortSignal): Promise<Release> {
-  const json = JSON.parse(await getText(`https://api.github.com/repos/${REPO}/releases/latest`, signal));
+export async function findLatestRelease(
+  app: CraftApp,
+  platform: string,
+  arch: string,
+  signal?: AbortSignal,
+): Promise<Release> {
+  const json = JSON.parse(await getText(`https://api.github.com/repos/${app.repo}/releases/latest`, signal));
   const tag = String(json.tag_name ?? '');
-  const name = archiveName(tag, platform, arch);
+  const name = archiveName(app, tag, platform, arch);
   if (!name) {
-    throw new DownloadError(`VectorCraft publishes no command-line build for ${platform}-${arch}.`);
+    throw new DownloadError(`${app.name} publishes no command-line build for ${platform}-${arch}.`);
   }
   const assets: any[] = Array.isArray(json.assets) ? json.assets : [];
   const archive = assets.find((a) => a?.name === name);
   if (!archive) {
-    throw new DownloadError(`${name} is missing from VectorCraft ${tag}.`);
+    throw new DownloadError(`${name} is missing from ${app.name} ${tag}.`);
   }
   const sums = assets.find((a) => a?.name === 'SHA256SUMS.txt');
   if (!sums) {
-    throw new DownloadError(`VectorCraft ${tag} has no SHA256SUMS.txt: download refused.`);
+    throw new DownloadError(`${app.name} ${tag} has no SHA256SUMS.txt: download refused.`);
   }
   const sha256 = parseChecksums(await getText(sums.browser_download_url, signal)).get(name);
   if (!sha256) {
-    throw new DownloadError(`SHA256SUMS.txt of VectorCraft ${tag} has no entry for ${name}: download refused.`);
+    throw new DownloadError(`SHA256SUMS.txt of ${app.name} ${tag} has no entry for ${name}: download refused.`);
   }
   return { tag, archive: { name, url: archive.browser_download_url, size: Number(archive.size) || 0 }, sha256 };
 }
@@ -63,6 +69,7 @@ export async function findLatestRelease(platform: string, arch: string, signal?:
  * that the CLI runs. Returns the CLI path.
  */
 export async function installRelease(
+  app: CraftApp,
   release: Release,
   root: string,
   platform: string,
@@ -85,9 +92,9 @@ export async function installRelease(
     await fs.mkdir(dest, { recursive: true });
     await run(tarCommand(platform), ['-xf', archive, '-C', dest], 10 * 60_000);
 
-    const cliPath = await findFile(dest, cliFileName(platform), 4);
+    const cliPath = await findFile(dest, cliFileName(app, platform), 4);
     if (!cliPath) {
-      throw new DownloadError(`${cliFileName(platform)} was not found in ${release.archive.name}.`);
+      throw new DownloadError(`${cliFileName(app, platform)} was not found in ${release.archive.name}.`);
     }
     if (platform !== 'win32') {
       await fs.chmod(cliPath, 0o755);

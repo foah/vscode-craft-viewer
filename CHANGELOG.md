@@ -4,10 +4,12 @@
 
 First preview release.
 
-- Custom editor for `.vectorcraft` files, rendered by `vectorcraft-cli` (PNG or SVG).
-- Zoom, pan, fit, actual size, background switcher, artboard picker.
+- Custom editors for `.vectorcraft` (VectorCraft) and `.figcraft` (FigCraft) files, rendered by the
+  app's own command-line tool (PNG or SVG).
+- Zoom, pan, fit, actual size, background switcher.
+- Pickers for VectorCraft artboards, and for FigCraft pages and top-level frames.
 - Live reload when the file changes on disk; works on git versions of a file.
-- Downloads `vectorcraft-cli` on request from the official releases, checks the SHA-256 checksum.
-  Also finds `vectorcraft-cli` on `PATH` or in a VectorCraft install.
-- Open in VectorCraft, view the JSON source.
+- Downloads each app's command-line tool on request from its official releases, checks the SHA-256
+  checksum. Also finds it on `PATH` or in an install of the app.
+- Open in VectorCraft or FigCraft; view the JSON source of a `.vectorcraft` file.
 - English and French.

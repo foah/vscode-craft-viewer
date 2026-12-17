@@ -1,6 +1,6 @@
 {
-  "name": "vectorcraft-viewer",
-  "displayName": "VectorCraft Viewer",
+  "name": "craft-viewer",
+  "displayName": "Craft Files Viewer (Unofficial)",
   "description": "%description%",
   "version": "0.1.0",
   "preview": true,
@@ -14,15 +14,17 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/foah/vscode-vectorcraft-viewer"
+    "url": "https://github.com/foah/vscode-craft-viewer"
   },
   "bugs": {
-    "url": "https://github.com/foah/vscode-vectorcraft-viewer/issues"
+    "url": "https://github.com/foah/vscode-craft-viewer/issues"
   },
-  "homepage": "https://github.com/foah/vscode-vectorcraft-viewer#readme",
+  "homepage": "https://github.com/foah/vscode-craft-viewer#readme",
   "keywords": [
     "vectorcraft",
+    "figcraft",
     "vector",
+    "design",
     "illustration",
     "preview",
     "viewer"
@@ -48,11 +50,21 @@
   "contributes": {
     "customEditors": [
       {
-        "viewType": "vectorcraftViewer.preview",
-        "displayName": "%customEditor.displayName%",
+        "viewType": "craftViewer.vectorcraft",
+        "displayName": "%customEditor.vectorcraft%",
         "selector": [
           {
             "filenamePattern": "*.vectorcraft"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "craftViewer.figcraft",
+        "displayName": "%customEditor.figcraft%",
+        "selector": [
+          {
+            "filenamePattern": "*.figcraft"
           }
         ],
         "priority": "default"
@@ -60,52 +72,58 @@
     ],
     "commands": [
       {
-        "command": "vectorcraftViewer.openPreview",
+        "command": "craftViewer.openPreview",
         "title": "%command.openPreview%",
-        "category": "VectorCraft",
+        "category": "Craft Viewer",
         "icon": "$(open-preview)"
       },
       {
-        "command": "vectorcraftViewer.downloadCli",
+        "command": "craftViewer.downloadCli",
         "title": "%command.downloadCli%",
-        "category": "VectorCraft"
+        "category": "Craft Viewer"
       },
       {
-        "command": "vectorcraftViewer.selectCli",
+        "command": "craftViewer.selectCli",
         "title": "%command.selectCli%",
-        "category": "VectorCraft"
+        "category": "Craft Viewer"
       },
       {
-        "command": "vectorcraftViewer.showLog",
+        "command": "craftViewer.showLog",
         "title": "%command.showLog%",
-        "category": "VectorCraft"
+        "category": "Craft Viewer"
       }
     ],
     "menus": {
       "editor/title": [
         {
-          "command": "vectorcraftViewer.openPreview",
-          "when": "resourceExtname == .vectorcraft && activeCustomEditorId != vectorcraftViewer.preview",
+          "command": "craftViewer.openPreview",
+          "when": "resourceExtname =~ /^\\.(vectorcraft|figcraft)$/ && activeCustomEditorId != craftViewer.vectorcraft && activeCustomEditorId != craftViewer.figcraft",
           "group": "navigation"
         }
       ],
       "commandPalette": [
         {
-          "command": "vectorcraftViewer.openPreview",
-          "when": "resourceExtname == .vectorcraft"
+          "command": "craftViewer.openPreview",
+          "when": "resourceExtname =~ /^\\.(vectorcraft|figcraft)$/"
         }
       ]
     },
     "configuration": {
-      "title": "VectorCraft Viewer",
+      "title": "Craft Files Viewer",
       "properties": {
-        "vectorcraftViewer.cliPath": {
+        "craftViewer.vectorcraft.cliPath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "%config.cliPath%"
+          "markdownDescription": "%config.vectorcraft.cliPath%"
         },
-        "vectorcraftViewer.format": {
+        "craftViewer.figcraft.cliPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "%config.figcraft.cliPath%"
+        },
+        "craftViewer.format": {
           "type": "string",
           "enum": [
             "png",
@@ -118,7 +136,7 @@
           "default": "png",
           "description": "%config.format%"
         },
-        "vectorcraftViewer.scale": {
+        "craftViewer.scale": {
           "type": "number",
           "default": 2,
           "minimum": 0.25,

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { existsSync, statSync } from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { cliName, type CraftApp } from './apps';
 import { DownloadError, findLatestRelease, installRelease, type InstalledCli } from './download';
 import { cliFileName, knownInstallPaths } from './platform';
 
@@ -12,7 +13,7 @@ export interface Cli {
   source: CliSource;
 }
 
-const STATE_KEY = 'downloadedCli';
+export const CONFIG = 'craftViewer';
 
 function isFile(p: string): boolean {
   try {
@@ -22,7 +23,7 @@ function isFile(p: string): boolean {
   }
 }
 
-/** Finds vectorcraft-cli and downloads it on request. */
+/** Finds one app's CLI (vectorcraft-cli, figcraft-cli…) and downloads it on request. */
 export class CliManager implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   /** Fires when the CLI in use may have changed, or a download starts or ends. */
@@ -31,11 +32,12 @@ export class CliManager implements vscode.Disposable {
   private readonly configListener: vscode.Disposable;
 
   constructor(
+    readonly app: CraftApp,
     private readonly context: vscode.ExtensionContext,
     private readonly log: vscode.LogOutputChannel,
   ) {
     this.configListener = vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('vectorcraftViewer.cliPath')) {
+      if (e.affectsConfiguration(`${CONFIG}.${this.settingKey}`)) {
         this.changed.fire();
       }
     });
@@ -50,37 +52,50 @@ export class CliManager implements vscode.Disposable {
     return this.download !== undefined;
   }
 
+  get name(): string {
+    return cliName(this.app);
+  }
+
+  /** `vectorcraft.cliPath`, under the `craftViewer` section. */
+  private get settingKey(): string {
+    return `${this.app.id}.cliPath`;
+  }
+
+  private get stateKey(): string {
+    return `downloadedCli.${this.app.id}`;
+  }
+
   private get root(): string {
-    return path.join(this.context.globalStorageUri.fsPath, 'cli');
+    return path.join(this.context.globalStorageUri.fsPath, 'cli', this.app.id);
   }
 
   /**
    * The CLI to use: the `cliPath` setting (machine scope, so a workspace can't set it),
-   * then the copy this extension downloaded, then an installed VectorCraft.
+   * then the copy this extension downloaded, then an installed app.
    * Returns undefined when none is found; throws when the setting points nowhere.
    */
   resolve(): Cli | undefined {
-    const configured = vscode.workspace.getConfiguration('vectorcraftViewer').get<string>('cliPath')?.trim();
+    const configured = vscode.workspace.getConfiguration(CONFIG).get<string>(this.settingKey)?.trim();
     if (configured) {
       if (!isFile(configured)) {
         throw new Error(
-          vscode.l10n.t('The vectorcraftViewer.cliPath setting points to a missing file: {0}', configured),
+          vscode.l10n.t('The {0} setting points to a missing file: {1}', `${CONFIG}.${this.settingKey}`, configured),
         );
       }
       return { path: configured, source: 'setting' };
     }
 
-    const downloaded = this.context.globalState.get<InstalledCli>(STATE_KEY);
+    const downloaded = this.context.globalState.get<InstalledCli>(this.stateKey);
     if (downloaded && isFile(downloaded.cliPath)) {
       return { path: downloaded.cliPath, source: 'downloaded' };
     }
 
-    const exe = cliFileName();
+    const exe = cliFileName(this.app);
     const onPath = (process.env.PATH ?? '')
       .split(path.delimiter)
       .filter(Boolean)
       .map((dir) => path.join(dir, exe));
-    for (const candidate of [...onPath, ...knownInstallPaths(process.platform, process.env)]) {
+    for (const candidate of [...onPath, ...knownInstallPaths(this.app, process.platform, process.env)]) {
       if (isFile(candidate)) {
         return { path: candidate, source: 'installed' };
       }
@@ -88,7 +103,7 @@ export class CliManager implements vscode.Disposable {
     return undefined;
   }
 
-  /** Downloads (or updates) vectorcraft-cli. Concurrent calls share one download. */
+  /** Downloads (or updates) the CLI. Concurrent calls share one download. */
   downloadLatest(): Promise<void> {
     if (!this.download) {
       this.download = this.runDownload().finally(() => {
@@ -102,22 +117,23 @@ export class CliManager implements vscode.Disposable {
 
   private async runDownload(): Promise<void> {
     const controller = new AbortController();
+    const app = this.app;
     try {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: vscode.l10n.t('VectorCraft Viewer'),
+          title: vscode.l10n.t('Craft Files Viewer'),
           cancellable: true,
         },
         async (progress, token) => {
           token.onCancellationRequested(() => controller.abort());
-          progress.report({ message: vscode.l10n.t('Looking for the latest VectorCraft release…') });
-          const release = await findLatestRelease(process.platform, process.arch, controller.signal);
+          progress.report({ message: vscode.l10n.t('Looking for the latest {0} release…', app.name) });
+          const release = await findLatestRelease(app, process.platform, process.arch, controller.signal);
 
-          const previous = this.context.globalState.get<InstalledCli>(STATE_KEY);
+          const previous = this.context.globalState.get<InstalledCli>(this.stateKey);
           if (previous?.version === release.tag && isFile(previous.cliPath)) {
             void vscode.window.showInformationMessage(
-              vscode.l10n.t('vectorcraft-cli {0} is already the latest version.', release.tag),
+              vscode.l10n.t('{0} {1} is already the latest version.', this.name, release.tag),
             );
             return;
           }
@@ -125,6 +141,7 @@ export class CliManager implements vscode.Disposable {
           this.log.info(`Downloading ${release.archive.name} (${release.tag}) from ${release.archive.url}`);
           let last = 0;
           const installed = await installRelease(
+            app,
             release,
             this.root,
             process.platform,
@@ -133,7 +150,8 @@ export class CliManager implements vscode.Disposable {
                 const percent = Math.floor((event.done / event.total) * 100);
                 progress.report({
                   message: vscode.l10n.t(
-                    'Downloading VectorCraft {0}: {1} / {2} MB',
+                    'Downloading {0} {1}: {2} / {3} MB',
+                    app.name,
                     release.tag,
                     (event.done / 1048576).toFixed(0),
                     (event.total / 1048576).toFixed(0),
@@ -144,18 +162,18 @@ export class CliManager implements vscode.Disposable {
               } else if (event.stage === 'extract') {
                 progress.report({ message: vscode.l10n.t('Extracting…') });
               } else {
-                progress.report({ message: vscode.l10n.t('Checking vectorcraft-cli…') });
+                progress.report({ message: vscode.l10n.t('Checking {0}…', this.name) });
               }
             },
             controller.signal,
           );
 
           await this.carryOverPortableData(previous, installed);
-          await this.context.globalState.update(STATE_KEY, installed);
-          this.log.info(`Installed vectorcraft-cli ${installed.version} at ${installed.cliPath}`);
+          await this.context.globalState.update(this.stateKey, installed);
+          this.log.info(`Installed ${this.name} ${installed.version} at ${installed.cliPath}`);
           await this.removeOtherVersions(installed);
           void vscode.window.showInformationMessage(
-            vscode.l10n.t('vectorcraft-cli {0} is installed.', installed.version),
+            vscode.l10n.t('{0} {1} is installed.', this.name, installed.version),
           );
         },
       );
@@ -164,11 +182,11 @@ export class CliManager implements vscode.Disposable {
         this.log.info('Download cancelled');
         return;
       }
-      this.log.error(`Download failed: ${err?.stack ?? err}`);
+      this.log.error(`Download of ${this.name} failed: ${err?.stack ?? err}`);
       const detail = err instanceof DownloadError ? err.message : String(err?.message ?? err);
       const showLog = vscode.l10n.t('Show Log');
       const choice = await vscode.window.showErrorMessage(
-        vscode.l10n.t('Could not download vectorcraft-cli: {0}', detail),
+        vscode.l10n.t('Could not download {0}: {1}', this.name, detail),
         showLog,
       );
       if (choice === showLog) {
@@ -177,15 +195,19 @@ export class CliManager implements vscode.Disposable {
     }
   }
 
-  /** Windows portable builds keep their settings in VectorCraftData beside the exe. */
+  /**
+   * Windows portable builds keep their settings beside the exe (VectorCraftData…): move them
+   * to the new version. Harmless when the app keeps none there.
+   */
   private async carryOverPortableData(previous: InstalledCli | undefined, next: InstalledCli): Promise<void> {
     if (!previous) {
       return;
     }
-    const from = path.join(path.dirname(previous.cliPath), 'VectorCraftData');
-    const to = path.join(path.dirname(next.cliPath), 'VectorCraftData');
+    const dir = `${this.app.name}Data`;
+    const from = path.join(path.dirname(previous.cliPath), dir);
+    const to = path.join(path.dirname(next.cliPath), dir);
     if (existsSync(from) && !existsSync(to)) {
-      await fs.rename(from, to).catch((e) => this.log.warn(`Could not move VectorCraftData: ${e}`));
+      await fs.rename(from, to).catch((e) => this.log.warn(`Could not move ${dir}: ${e}`));
     }
   }
 
@@ -194,7 +216,7 @@ export class CliManager implements vscode.Disposable {
     const entries = await fs.readdir(this.root, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (entry.isDirectory() && entry.name !== keepDir) {
-        // May fail while an old VectorCraft is still running; it is retried on the next update.
+        // May fail while an old version of the app is still running; it is retried on the next update.
         await fs
           .rm(path.join(this.root, entry.name), { recursive: true, force: true })
           .catch((e) => this.log.warn(`Could not remove ${entry.name}: ${e}`));
@@ -202,22 +224,22 @@ export class CliManager implements vscode.Disposable {
     }
   }
 
-  /** Lets the user pick an existing vectorcraft-cli and saves it in the user settings. */
+  /** Lets the user pick an existing CLI and saves it in the user settings. */
   async selectExisting(): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false,
-      openLabel: vscode.l10n.t('Use this vectorcraft-cli'),
-      title: vscode.l10n.t('Select vectorcraft-cli'),
+      openLabel: vscode.l10n.t('Use this {0}', this.name),
+      title: vscode.l10n.t('Select {0}', this.name),
       filters: process.platform === 'win32' ? { [vscode.l10n.t('Programs')]: ['exe'] } : undefined,
     });
     const file = picked?.[0]?.fsPath;
     if (!file) {
       return;
     }
-    if (!path.basename(file).toLowerCase().startsWith('vectorcraft-cli')) {
+    if (!path.basename(file).toLowerCase().startsWith(this.name)) {
       const useAnyway = vscode.l10n.t('Use Anyway');
       const choice = await vscode.window.showWarningMessage(
-        vscode.l10n.t('{0} does not look like vectorcraft-cli.', path.basename(file)),
+        vscode.l10n.t('{0} does not look like {1}.', path.basename(file), this.name),
         { modal: true },
         useAnyway,
       );
@@ -226,7 +248,7 @@ export class CliManager implements vscode.Disposable {
       }
     }
     await vscode.workspace
-      .getConfiguration('vectorcraftViewer')
-      .update('cliPath', file, vscode.ConfigurationTarget.Global);
+      .getConfiguration(CONFIG)
+      .update(this.settingKey, file, vscode.ConfigurationTarget.Global);
   }
 }
