@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Fix: an image larger than the panel was squashed (VS Code caps webview images at 100% of their
+  container), so Fit and the zoom showed it far too small and out of proportion.
+
 ## 0.1.0
 
 First preview release.

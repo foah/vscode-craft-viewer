@@ -117,6 +117,10 @@ button.primary:hover {
   top: 0;
   left: 0;
   transform-origin: 0 0;
+  /* VS Code's default webview styles cap images at 100% of their container, which squashed
+     any image larger than the panel: the size comes from preview.js, the zoom from transform. */
+  max-width: none;
+  max-height: none;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 2px 12px rgba(0, 0, 0, 0.3);
   user-select: none;
   visibility: hidden;
