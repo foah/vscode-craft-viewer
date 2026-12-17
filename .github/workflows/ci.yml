@@ -28,6 +28,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: End-to-end (download vectorcraft-cli and render a sample)
+        env:
+          # Lifts the GitHub API rate limit that made scheduled runs fail with HTTP 403.
+          GITHUB_TOKEN: ${{ github.token }}
         run: npm run test:e2e
 
   package:

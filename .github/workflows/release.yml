@@ -32,6 +32,8 @@ jobs:
 
       - run: npm test
       - run: npm run test:e2e
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npx vsce package --no-dependencies -o vectorcraft-viewer.vsix
 
       - name: Publish to the Visual Studio Marketplace

@@ -112,9 +112,22 @@ function safeName(tag: string): string {
   return tag.replace(/[^A-Za-z0-9._-]/g, '_') || 'latest';
 }
 
+/**
+ * Headers for `url`. GITHUB_TOKEN, when set (as in CI), is sent to api.github.com only, to
+ * lift its rate limit for anonymous callers; never to the hosts that downloads redirect to.
+ */
+function headersFor(url: string): Record<string, string> {
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT, Accept: '*/*' };
+  const token = process.env.GITHUB_TOKEN;
+  if (token && new URL(url).hostname === 'api.github.com') {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 function request(url: string, signal?: AbortSignal, redirects = 5): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': USER_AGENT, Accept: '*/*' }, signal }, (res) => {
+    const req = https.get(url, { headers: headersFor(url), signal }, (res) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
         res.resume();
